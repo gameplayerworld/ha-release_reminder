@@ -6,3 +6,12 @@ configuration:
   layout: {name: Ansicht}
   image_size: {name: Bildgröße}
   font_size: {name: Schriftgröße}
+  push_title: {name: Überschrift der Nachricht}
+  push_text: {name: Nachrichtentext, description: "{film} {datum} {tage} {notiz}"}
+  push_color: {name: Farbe des Filmnamens in Pushover}
+  send_image: {name: Bild mitsenden}
+  soon_days: {name: "\"Bald\" bedeutet (Tage)"}
+  pushover_user: {name: Pushover User Key}
+  pushover_token: {name: Pushover API Token}
+  pushover_priority: {name: Pushover-Priorität}
+  pushover_sound: {name: Pushover-Ton}
