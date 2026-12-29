@@ -62,7 +62,7 @@ content: |
 - Einträge werden standardmäßig ab 10 Tagen nach Release gelöscht.
 
 ## Titelsuche
-Titel eingeben, Kategorie antippen, Vorschlag bestätigen.
+Titel eingeben, Kategorie antippen, Vorschlag übernehmen, bearbeiten, hinzufügen.
 
 - Filme und Serien: kostenloser Schlüssel von themoviedb.org (`tmdb_key`, der kurze API Key).
 - Videospiele: kostenloser Schlüssel von rawg.io/apidocs (`rawg_key`).
