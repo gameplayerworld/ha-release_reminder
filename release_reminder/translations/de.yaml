@@ -25,3 +25,5 @@ configuration:
   check_hours: {name: Prüfabstand in Stunden}
   auto_delete: {name: Alte Einträge automatisch löschen}
   delete_after_days: {name: Löschen ab so vielen Tagen nach Release}
+  tmdb_key: {name: TMDB API-Schlüssel, description: Suche nach Filmen und Serien}
+  rawg_key: {name: RAWG API-Schlüssel, description: Suche nach Videospielen}
