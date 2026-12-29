@@ -18,7 +18,9 @@ def load(path, default):
         return default
 
 items = load(DB, [])
-service = load("/data/options.json", {}).get("notify_service", "").strip()
+opt = load("/data/options.json", {})
+service = opt.get("notify_service", "").strip()
+IMG = "/data/img"
 status = ""
 
 def save():
@@ -45,7 +47,7 @@ def find_date(page):
 
 async def lookup(url):
     """Titel und Datum, so gut Amazon es zulässt."""
-    title, day = "", ""
+    title, day, image = "", "", ""
     headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "Accept-Language": "de-DE,de;q=0.9"}
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as s:
@@ -60,13 +62,15 @@ async def lookup(url):
                     m = re.search(r'id="productTitle"[^>]*>(.*?)</span>', page, re.S)
                     title = unescape(m.group(1)).strip() if m else ""
                     day = find_date(page)
+                    m = re.search(r'(?:data-old-hires="|"hiRes":"|"large":")(https://m\.media-amazon\.com/[^"]+)', page)
+                    image = m.group(1) if m else ""
                     break
     except Exception as e:
         print("Abruf fehlgeschlagen:", e)
     if not title:
         m = re.search(r"/([^/]+)/dp/", unquote(urlparse(url).path))
         title = m.group(1).replace("-", " ") if m else "Unbenannter Film"
-    return title, day
+    return title, day, image
 
 async def ha(path, data):
     headers = {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
@@ -89,7 +93,7 @@ async def scheduler():
         for item in list(items):
             if item["sent"] or not item["date"]:
                 continue
-            due = datetime.fromisoformat(f"{item['date']}T{item['time']}") - timedelta(days=item["before"])
+            due = datetime.fromisoformat(f"{item['date']}T{opt.get('reminder_time', '09:00')}") - timedelta(days=item["before"])
             if datetime.now() >= due:
                 try:
                     await notify(item)
@@ -100,20 +104,49 @@ async def scheduler():
                     print(status)
         await asyncio.sleep(60)
 
-CSS = """:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#17213a;--blue:#1859c9;--line:#c8d0de}
-@media(prefers-color-scheme:dark){:root{--bg:#10172a;--card:#1a2440;--ink:#e8edf8;--blue:#6ea2ff;--line:#35436a}}
-body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:40rem;margin:auto;padding:1rem}
-input,button{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box}
-input{width:100%;margin:.2rem 0 .6rem}button{background:var(--blue);color:var(--card);border:0;margin-right:.4rem}
-article{display:flex;background:var(--card);border-radius:10px;margin:1rem 0}
-.days{width:6rem;flex:none;text-align:center;padding:1rem .3rem;border-right:2px dashed var(--line);color:var(--blue)}
-.days b{display:block;font-size:2rem}.body{flex:1;padding:1rem;min-width:0}a{color:var(--blue)}"""
+SIZE = {"klein": 4, "mittel": 7, "gross": 10}.get(opt.get("image_size"), 7)
+GRID = "display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:1rem" if opt.get("layout") == "kacheln" else ""
+CSS = f""":root{{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#17213a;--blue:{opt.get('accent_color', '#1859c9')};--line:#c8d0de}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#10172a;--card:#1a2440;--ink:#e8edf8;--line:#35436a}}}}
+body{{font:{opt.get('font_size', 16)}px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:{'70rem' if GRID else '40rem'};margin:auto;padding:1rem}}
+input,button{{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box}}
+input:not([type=checkbox]){{width:100%;margin:.2rem 0 .6rem}}input[type=color]{{height:2.6rem}}button{{background:var(--blue);color:#fff;border:0;margin-right:.4rem}}
+main{{{GRID}}}article{{display:flex;flex-wrap:wrap;background:var(--card);border-radius:10px;margin:1rem 0;overflow:hidden}}
+article img{{width:{SIZE}rem;object-fit:contain;align-self:flex-start}}h2{{margin:0;font-size:1.25em}}
+.days{{width:5rem;flex:none;text-align:center;padding:1rem .3rem;border-right:2px dashed var(--line);color:var(--blue)}}
+.days b{{display:block;font-size:2rem}}.body{{flex:1;padding:1rem;min-width:9rem}}a{{color:var(--blue)}}"""
 
 def fields(i):
     return f"""<label>Filmtitel<input name=title value="{escape(i.get('title', ''))}"></label>
 <label>Erscheinungsdatum<input type=date name=date value="{i.get('date', '')}"></label>
-<label>Uhrzeit<input type=time name=time value="{i.get('time', '09:00')}" required></label>
-<label>Tage vorher erinnern<input type=number name=before min=0 max=365 value="{i.get('before', 0)}" required></label>"""
+<label>Tage vorher erinnern<input type=number name=before min=0 max=365 value="{i.get('before', 0)}" required></label>
+<label><input type=checkbox name=own value=1 {'checked' if i.get('color') else ''}> Eigene Titelfarbe</label>
+<input type=color name=color aria-label=Titelfarbe value="{i.get('color') or '#d00000'}">
+<label>Eigenes Bild (ersetzt das vorhandene)<input type=file name=image accept="image/*"></label>"""
+
+def picture(i):
+    src = i.get("image", "")
+    return f'<img src="{escape(src)}" alt="" referrerpolicy=no-referrer>' if src else ""
+
+def upload(f):
+    field = f.get("image")
+    if not hasattr(field, "file"):
+        return ""
+    data = field.file.read()
+    for magic, ext in ((b"\xff\xd8\xff", "jpg"), (b"\x89PNG", "png"), (b"GIF8", "gif"), (b"RIFF", "webp")):
+        if data.startswith(magic):
+            os.makedirs(IMG, exist_ok=True)
+            name = f"{uuid.uuid4().hex}.{ext}"
+            with open(f"{IMG}/{name}", "wb") as out:
+                out.write(data)
+            return "img/" + name
+    return ""
+
+async def img(req):
+    path = f"{IMG}/{os.path.basename(req.match_info['name'])}"
+    if not os.path.isfile(path):
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
 
 async def index(_):
     cards = ""
@@ -121,24 +154,23 @@ async def index(_):
         n = (date.fromisoformat(i["date"]) - date.today()).days if i["date"] else None
         big = "<b>?</b>Datum fehlt" if n is None else f"<b>{n}</b>Tage" if n >= 0 else "<b>✓</b>erschienen"
         link = f'<a href="{escape(i["url"])}" target=_blank rel=noreferrer>Amazon öffnen</a>' if i["url"] else ""
-        cards += f"""<article><div class=days>{big}</div><div class=body><strong>{escape(i['title'])}</strong><br>
+        cards += f"""<article><div class=days>{big}</div>{picture(i)}<div class=body><h2 style="color:{i.get('color') or opt.get('title_color', '#17213a') if i.get('color') or opt.get('title_color') else 'inherit'}">{escape(i['title'])}</h2>
 {'Erinnerung gesendet' if i['sent'] else escape(i['date'] or 'Bitte Datum eintragen')} {link}
-<details{'' if i['date'] else ' open'}><summary>Bearbeiten</summary><form method=post action=edit>
+<details{'' if i['date'] else ' open'}><summary>Bearbeiten</summary><form method=post action=edit enctype=multipart/form-data>
 <input type=hidden name=id value={i['id']}>{fields(i)}<button>Speichern</button><button name=delete value=1>Löschen</button></form></details></div></article>"""
     return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Release-Wecker</title><style>{CSS}</style>
 <h1>Release-Wecker</h1><p role=status>{escape(status)}</p>
-<form method=post action=add><label>Amazon-Link<input type=url name=url required></label>
-<p>Titel und Datum dürfen leer bleiben, dann wird bei Amazon nachgesehen.</p>{fields({})}<button>Film hinzufügen</button></form>
-{cards or '<p>Noch keine Filme. Füge oben den ersten Link ein.</p>'}
+<form method=post action=add enctype=multipart/form-data><label>Amazon-Link<input type=url name=url required></label>
+<p>Titel, Datum und Bild dürfen leer bleiben, dann wird bei Amazon nachgesehen.</p>{fields({})}<button>Film hinzufügen</button></form>
+<main>{cards or '<p>Noch keine Filme. Füge oben den ersten Link ein.</p>'}</main>
 <form method=post action=test><button>Test senden</button></form></html>""")
 
 def values(f):
     day = f.get("date", "")
     if day:
         date.fromisoformat(day)
-    datetime.strptime(f["time"][:5], "%H:%M")
-    return {"title": f.get("title", "").strip(), "date": day, "time": f["time"][:5], "before": max(0, min(365, int(f["before"])))}
+    return {"title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
 
 async def add(req):
     global status
@@ -147,9 +179,11 @@ async def add(req):
     if not allowed(url):
         status = "Bitte einen https-Link von Amazon einfügen."
     else:
-        if not v["title"] or not v["date"]:
-            title, day = await lookup(url)
-            v["title"], v["date"] = v["title"] or title, v["date"] or day
+        image = upload(f)
+        if not (v["title"] and v["date"] and image):
+            title, day, found = await lookup(url)
+            v["title"], v["date"], image = v["title"] or title, v["date"] or day, image or found
+        v["image"] = image
         items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, **v})
         save()
         status = "Film hinzugefügt. Bitte Titel und Datum prüfen."
@@ -164,9 +198,10 @@ async def edit(req):
                 items.remove(i)
             else:
                 v = values(f)
-                if any(v[k] != i[k] for k in ("date", "time", "before")):
+                if any(v[k] != i[k] for k in ("date", "before")):
                     i["sent"] = False
                 i.update(v)
+                i["image"] = upload(f) or i.get("image", "")
             save()
     status = ""
     raise web.HTTPSeeOther("./")
@@ -189,7 +224,7 @@ async def ingress_only(req, handler):
 async def start(app):
     app["task"] = asyncio.create_task(scheduler())
 
-app = web.Application(middlewares=[ingress_only])
-app.add_routes([web.get("/", index), web.post("/add", add), web.post("/edit", edit), web.post("/test", test)])
+app = web.Application(middlewares=[ingress_only], client_max_size=10 * 1024**2)
+app.add_routes([web.get("/", index), web.post("/add", add), web.post("/edit", edit), web.post("/test", test), web.get("/img/{name}", img)])
 app.on_startup.append(start)
 web.run_app(app, port=8099)

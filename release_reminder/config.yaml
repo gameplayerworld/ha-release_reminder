@@ -1,5 +1,5 @@
 name: "Release-Wecker"
-version: "1.0.0"
+version: "1.1.0"
 slug: release_reminder
 description: "Erinnert an Film-Erscheinungstermine (z. B. Blu-ray bei Amazon)"
 arch: [aarch64, amd64]
@@ -10,5 +10,16 @@ panel_title: Release-Wecker
 homeassistant_api: true
 options:
   notify_service: "notify.pushover"
+  reminder_time: "09:00"
+  accent_color: "#1859c9"
+  layout: liste
+  image_size: mittel
+  font_size: 16
 schema:
   notify_service: str
+  reminder_time: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+  title_color: match(^#[0-9a-fA-F]{6}$)?
+  accent_color: match(^#[0-9a-fA-F]{6}$)
+  layout: list(liste|kacheln)
+  image_size: list(klein|mittel|gross)
+  font_size: int(12,24)
