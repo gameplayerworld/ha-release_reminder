@@ -1,5 +1,5 @@
 name: "Release-Wecker"
-version: "1.1.0"
+version: "1.2.0"
 slug: release_reminder
 description: "Erinnert an Film-Erscheinungstermine (z. B. Blu-ray bei Amazon)"
 arch: [aarch64, amd64]
@@ -9,14 +9,34 @@ panel_icon: mdi:movie-open-star
 panel_title: Release-Wecker
 homeassistant_api: true
 options:
-  notify_service: "notify.pushover"
+  notify_service: ""
+  push_title: "Release-Wecker"
+  push_text: "{film} erscheint am {datum}. {notiz}"
+  push_color: "#d00000"
+  send_image: true
+  pushover_priority: 0
+  soon_days: 30
   reminder_time: "09:00"
   accent_color: "#1859c9"
   layout: liste
   image_size: mittel
   font_size: 16
 schema:
-  notify_service: str
+  notify_service: str?
+  push_title: str
+  push_text: str
+  push_color: match(^#[0-9a-fA-F]{6}$)
+  send_image: bool
+  soon_days: int(1,365)
+  pushover_user: password?
+  pushover_token: password?
+  pushover_priority: int(-2,1)
+  pushover_sound: str?
+  ntfy_url: url?
+  ntfy_token: password?
+  telegram_token: password?
+  telegram_chat: str?
+  pushbullet_token: password?
   reminder_time: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
   title_color: match(^#[0-9a-fA-F]{6}$)?
   accent_color: match(^#[0-9a-fA-F]{6}$)

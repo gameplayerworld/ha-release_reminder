@@ -4,6 +4,7 @@ from html import escape, unescape
 from urllib.parse import unquote, urljoin, urlparse
 import aiohttp
 from aiohttp import web
+import notify
 
 DB = "/data/items.json"
 HOSTS = re.compile(r"(^|\.)(amazon\.(de|com|co\.uk|fr|it|es|nl)|amzn\.(eu|to))$")
@@ -78,14 +79,60 @@ async def ha(path, data):
         async with s.post(API + path, json=data) as r:
             r.raise_for_status()
 
-async def notify(item):
-    d = date.fromisoformat(item["date"]).strftime("%d.%m.%Y")
-    if service:
-        msg = {"title": "Release-Wecker", "message": f"{item['title']} erscheint am {d}"}
-        if item["url"]:
-            msg["data"] = {"url": item["url"], "url_title": "Bei Amazon ansehen"}
-        await ha("/services/" + service.replace(".", "/", 1), msg)
-    await ha("/events/release_reminder", {k: item[k] for k in ("title", "date", "url")})
+async def picture_data(item):
+    src = item.get("image", "")
+    try:
+        if src.startswith("img/"):
+            with open(f"{IMG}/{os.path.basename(src)}", "rb") as f:
+                data = f.read()
+        elif src.startswith("https://m.media-amazon.com/"):
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+                async with s.get(src) as r:
+                    r.raise_for_status()
+                    data = await r.read()
+        else:
+            return None
+    except Exception as e:
+        print("Bild nicht ladbar:", e)
+        return None
+    kind = "png" if data.startswith(b"\x89PNG") else "gif" if data.startswith(b"GIF8") else "webp" if data.startswith(b"RIFF") else "jpeg"
+    return data, "image/" + kind
+
+async def deliver(item, done):
+    """Sendet an alle noch offenen Kanäle; erfolgreiche stehen in done."""
+    image = await picture_data(item) if opt.get("send_image", True) else None
+    errors = []
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+        for c in notify.channels(opt) + ["event"]:
+            if c in done:
+                continue
+            try:
+                if c == "event":
+                    await ha("/events/release_reminder", {k: item.get(k, "") for k in ("title", "date", "url", "note")})
+                else:
+                    await notify.send(c, s, item, opt, image, ha)
+                done.append(c)
+            except Exception as e:
+                # Adresse mit Token nicht in Meldungen ausgeben
+                errors.append(f"{c}: {type(e).__name__ if isinstance(e, aiohttp.ClientError) else e}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+async def publish():
+    today, soon = date.today(), int(opt.get("soon_days", 30))
+    films = sorted(({"titel": i["title"], "datum": i["date"], "tage": (date.fromisoformat(i["date"]) - today).days,
+                     "notiz": i.get("note", ""), "link": i["url"]} for i in items if i["date"]), key=lambda x: x["datum"])
+    ahead = [f for f in films if f["tage"] >= 0]
+    groups = {"zukunft": (ahead, "Kommende Filme"), "bald": ([f for f in ahead if f["tage"] <= soon], "Bald erscheinende Filme"),
+              "erschienen": ([f for f in films if f["tage"] < 0][::-1], "Erschienene Filme")}
+    try:
+        for key, (found, name) in groups.items():
+            await ha(f"/states/sensor.release_wecker_{key}", {"state": len(found), "attributes": {"friendly_name": name, "icon": "mdi:movie-open", "filme": found}})
+        first = ahead[0] if ahead else {}
+        await ha("/states/sensor.release_wecker_naechster", {"state": first.get("titel", "keiner")[:255], "attributes": {"friendly_name": "Nächster Film", "icon": "mdi:movie-star", **first}})
+        await ha("/states/binary_sensor.release_wecker_heute", {"state": "on" if any(f["tage"] == 0 for f in ahead) else "off", "attributes": {"friendly_name": "Film erscheint heute"}})
+    except Exception as e:
+        print("Entitäten nicht aktualisiert:", e)
 
 async def scheduler():
     global status
@@ -96,12 +143,14 @@ async def scheduler():
             due = datetime.fromisoformat(f"{item['date']}T{opt.get('reminder_time', '09:00')}") - timedelta(days=item["before"])
             if datetime.now() >= due:
                 try:
-                    await notify(item)
+                    await deliver(item, item.setdefault("done", []))
                     item["sent"] = True
                     save()
                 except Exception as e:
                     status = f"Senden fehlgeschlagen: {e}. Neuer Versuch in 1 Minute."
                     print(status)
+                    save()
+        await publish()
         await asyncio.sleep(60)
 
 SIZE = {"klein": 4, "mittel": 7, "gross": 10}.get(opt.get("image_size"), 7)
@@ -118,6 +167,7 @@ article img{{width:{SIZE}rem;object-fit:contain;align-self:flex-start}}h2{{margi
 
 def fields(i):
     return f"""<label>Filmtitel<input name=title value="{escape(i.get('title', ''))}"></label>
+<label>Bemerkung (wird mitgesendet)<input name=note maxlength=500 value="{escape(i.get('note', ''))}"></label>
 <label>Erscheinungsdatum<input type=date name=date value="{i.get('date', '')}"></label>
 <label>Tage vorher erinnern<input type=number name=before min=0 max=365 value="{i.get('before', 0)}" required></label>
 <label><input type=checkbox name=own value=1 {'checked' if i.get('color') else ''}> Eigene Titelfarbe</label>
@@ -170,7 +220,7 @@ def values(f):
     day = f.get("date", "")
     if day:
         date.fromisoformat(day)
-    return {"title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
+    return {"note": f.get("note", "").strip()[:500], "title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
 
 async def add(req):
     global status
@@ -186,6 +236,7 @@ async def add(req):
         v["image"] = image
         items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, **v})
         save()
+        await publish()
         status = "Film hinzugefügt. Bitte Titel und Datum prüfen."
     raise web.HTTPSeeOther("./")
 
@@ -199,20 +250,23 @@ async def edit(req):
             else:
                 v = values(f)
                 if any(v[k] != i[k] for k in ("date", "before")):
-                    i["sent"] = False
+                    i["sent"], i["done"] = False, []
                 i.update(v)
                 i["image"] = upload(f) or i.get("image", "")
             save()
+            await publish()
     status = ""
     raise web.HTTPSeeOther("./")
 
 async def test(_):
     global status
     try:
-        await notify({"title": "Testfilm", "date": date.today().isoformat(), "url": ""})
-        status = "Test gesendet."
+        film = next((i for i in items if i["date"]), {"title": "Testfilm", "date": date.today().isoformat(), "url": ""})
+        done = []
+        await deliver(film, done)
+        status = "Test gesendet an: " + (", ".join(c for c in done if c != "event") or "keinen Kanal (bitte konfigurieren)")
     except Exception as e:
-        status = f"Test fehlgeschlagen: {e}. Prüfe notify_service."
+        status = f"Test fehlgeschlagen: {e}. Prüfe die App-Konfiguration."
     raise web.HTTPSeeOther("./")
 
 @web.middleware
