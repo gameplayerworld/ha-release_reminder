@@ -1,0 +1,8 @@
+configuration:
+  notify_service: {name: Benachrichtigungsdienst}
+  reminder_time: {name: Sendezeit für alle Erinnerungen}
+  title_color: {name: Titelfarbe (Hex), description: "Rot ist #d00000"}
+  accent_color: {name: Akzentfarbe (Hex), description: Buttons und Countdown}
+  layout: {name: Ansicht}
+  image_size: {name: Bildgröße}
+  font_size: {name: Schriftgröße}
