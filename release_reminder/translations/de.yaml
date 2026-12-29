@@ -15,3 +15,13 @@ configuration:
   pushover_token: {name: Pushover API Token}
   pushover_priority: {name: Pushover-Priorität}
   pushover_sound: {name: Pushover-Ton}
+  reminder_entity: {name: "Bei Erinnerung: Entität einschalten", description: "z. B. light.wohnzimmer"}
+  reminder_color: {name: "Bei Erinnerung: Lichtfarbe (Hex)", description: "Grün ist #00ff00"}
+  release_entity: {name: "Am Release-Tag: Entität einschalten", description: "z. B. light.wohnzimmer"}
+  release_color: {name: "Am Release-Tag: Lichtfarbe (Hex)", description: "Grün ist #00ff00"}
+  moved_entity: {name: "Bei Verschiebung: Entität einschalten", description: "z. B. light.wohnzimmer"}
+  moved_color: {name: "Bei Verschiebung: Lichtfarbe (Hex)", description: "Grün ist #00ff00"}
+  check_dates: {name: Terminverschiebungen prüfen}
+  check_hours: {name: Prüfabstand in Stunden}
+  auto_delete: {name: Alte Einträge automatisch löschen}
+  delete_after_days: {name: Löschen ab so vielen Tagen nach Release}
