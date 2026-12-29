@@ -98,19 +98,35 @@ async def picture_data(item):
     kind = "png" if data.startswith(b"\x89PNG") else "gif" if data.startswith(b"GIF8") else "webp" if data.startswith(b"RIFF") else "jpeg"
     return data, "image/" + kind
 
-async def deliver(item, done):
+CATS = ["Film / Blu-ray", "Kinostart", "Serie", "Streaming", "Videospiel", "Brettspiel", "Sonstiges"]
+
+async def run_action(prefix):
+    entity = opt.get(prefix + "_entity", "").strip()
+    if not entity:
+        return
+    data, domain = {"entity_id": entity}, "homeassistant"
+    if entity.startswith("light."):
+        domain, color = "light", opt.get(prefix + "_color", "")
+        if color:
+            data["rgb_color"] = [int(color[n:n + 2], 16) for n in (1, 3, 5)]
+    await ha(f"/services/{domain}/turn_on", data)
+
+async def deliver(item, done, o=None, event="release_reminder", action="reminder"):
+    o = o or opt
     """Sendet an alle noch offenen Kanäle; erfolgreiche stehen in done."""
-    image = await picture_data(item) if opt.get("send_image", True) else None
+    image = await picture_data(item) if o.get("send_image", True) else None
     errors = []
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
-        for c in notify.channels(opt) + ["event"]:
+        for c in notify.channels(o) + ["event", "action"]:
             if c in done:
                 continue
             try:
                 if c == "event":
-                    await ha("/events/release_reminder", {k: item.get(k, "") for k in ("title", "date", "url", "note")})
+                    await ha("/events/" + event, {k: item.get(k, "") for k in ("title", "date", "url", "note")})
+                elif c == "action":
+                    await run_action(action)
                 else:
-                    await notify.send(c, s, item, opt, image, ha)
+                    await notify.send(c, s, item, o, image, ha)
                 done.append(c)
             except Exception as e:
                 # Adresse mit Token nicht in Meldungen ausgeben
@@ -121,35 +137,74 @@ async def deliver(item, done):
 async def publish():
     today, soon = date.today(), int(opt.get("soon_days", 30))
     films = sorted(({"titel": i["title"], "datum": i["date"], "tage": (date.fromisoformat(i["date"]) - today).days,
-                     "notiz": i.get("note", ""), "link": i["url"]} for i in items if i["date"]), key=lambda x: x["datum"])
+                     "notiz": i.get("note", ""), "kategorie": i.get("cat", CATS[0]), "link": i["url"]} for i in items if i["date"]), key=lambda x: x["datum"])
     ahead = [f for f in films if f["tage"] >= 0]
-    groups = {"zukunft": (ahead, "Kommende Filme"), "bald": ([f for f in ahead if f["tage"] <= soon], "Bald erscheinende Filme"),
-              "erschienen": ([f for f in films if f["tage"] < 0][::-1], "Erschienene Filme")}
+    groups = {"zukunft": (ahead, "Kommende Releases"), "bald": ([f for f in ahead if f["tage"] <= soon], "Bald erscheinende Releases"),
+              "erschienen": ([f for f in films if f["tage"] < 0][::-1], "Erschienene Releases")}
     try:
         for key, (found, name) in groups.items():
-            await ha(f"/states/sensor.release_wecker_{key}", {"state": len(found), "attributes": {"friendly_name": name, "icon": "mdi:movie-open", "filme": found}})
+            await ha(f"/states/sensor.release_wecker_{key}", {"state": len(found), "attributes": {"friendly_name": name, "icon": "mdi:calendar-check", "eintraege": found}})
         first = ahead[0] if ahead else {}
-        await ha("/states/sensor.release_wecker_naechster", {"state": first.get("titel", "keiner")[:255], "attributes": {"friendly_name": "Nächster Film", "icon": "mdi:movie-star", **first}})
-        await ha("/states/binary_sensor.release_wecker_heute", {"state": "on" if any(f["tage"] == 0 for f in ahead) else "off", "attributes": {"friendly_name": "Film erscheint heute"}})
+        await ha("/states/sensor.release_wecker_naechster", {"state": first.get("titel", "keiner")[:255], "attributes": {"friendly_name": "Nächster Release", "icon": "mdi:calendar-star", **first}})
+        await ha("/states/binary_sensor.release_wecker_heute", {"state": "on" if any(f["tage"] == 0 for f in ahead) else "off", "attributes": {"friendly_name": "Heute erscheint etwas"}})
     except Exception as e:
         print("Entitäten nicht aktualisiert:", e)
+
+def remove(item):
+    items.remove(item)
+    if item.get("image", "").startswith("img/"):
+        try:
+            os.remove(f"{IMG}/{os.path.basename(item['image'])}")
+        except OSError:
+            pass
+
+async def check_date(item):
+    item["checked"] = datetime.now().isoformat()
+    day = (await lookup(item["url"]))[1]
+    old, seen = item["date"], item.get("seen") or item["date"]
+    if day and day != seen:
+        item["seen"] = day
+        if day != old:
+            item.update(date=day, sent=False, done=[], released=False)
+            if old:
+                o = {**opt, "push_title": "Termin verschoben", "push_text": "{titel}: neuer Termin {datum}. {notiz}"}
+                await deliver(item, [], o, "release_moved", "moved")
 
 async def scheduler():
     global status
     while True:
+        now, today = datetime.now(), date.today()
+        checked = False
         for item in list(items):
-            if item["sent"] or not item["date"]:
-                continue
-            due = datetime.fromisoformat(f"{item['date']}T{opt.get('reminder_time', '09:00')}") - timedelta(days=item["before"])
-            if datetime.now() >= due:
-                try:
+            try:
+                age = (today - date.fromisoformat(item["date"])).days if item["date"] else None
+                if opt.get("auto_delete", True) and not item.get("keep") and age is not None and age >= int(opt.get("delete_after_days", 10)):
+                    remove(item)
+                    save()
+                    continue
+                # höchstens ein Abruf pro Minute, damit Amazon nicht blockiert
+                last = item.get("checked")
+                if (not checked and opt.get("check_dates", True) and not item.get("nocheck") and allowed(item["url"])
+                        and (age is None or age < 0)
+                        and (not last or now - datetime.fromisoformat(last) >= timedelta(hours=int(opt.get("check_hours", 24))))):
+                    checked = True
+                    await check_date(item)
+                    save()
+                if not item["date"]:
+                    continue
+                release = datetime.fromisoformat(f"{item['date']}T{opt.get('reminder_time', '09:00')}")
+                if not item["sent"] and now >= release - timedelta(days=item["before"]):
                     await deliver(item, item.setdefault("done", []))
                     item["sent"] = True
                     save()
-                except Exception as e:
-                    status = f"Senden fehlgeschlagen: {e}. Neuer Versuch in 1 Minute."
-                    print(status)
+                if not item.get("released") and now >= release and (today - release.date()).days <= 1:
+                    await run_action("release")
+                    item["released"] = True
                     save()
+            except Exception as e:
+                status = f"{item['title']}: {e}"
+                print(status)
+                save()
         await publish()
         await asyncio.sleep(60)
 
@@ -158,15 +213,19 @@ GRID = "display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));g
 CSS = f""":root{{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#17213a;--blue:{opt.get('accent_color', '#1859c9')};--line:#c8d0de}}
 @media(prefers-color-scheme:dark){{:root{{--bg:#10172a;--card:#1a2440;--ink:#e8edf8;--line:#35436a}}}}
 body{{font:{opt.get('font_size', 16)}px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:{'70rem' if GRID else '40rem'};margin:auto;padding:1rem}}
-input,button{{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box}}
-input:not([type=checkbox]){{width:100%;margin:.2rem 0 .6rem}}input[type=color]{{height:2.6rem}}button{{background:var(--blue);color:#fff;border:0;margin-right:.4rem}}
+input,select,button{{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box}}
+select,input:not([type=checkbox]){{width:100%;margin:.2rem 0 .6rem}}input[type=color]{{height:2.6rem}}button{{background:var(--blue);color:#fff;border:0;margin-right:.4rem}}
 main{{{GRID}}}article{{display:flex;flex-wrap:wrap;background:var(--card);border-radius:10px;margin:1rem 0;overflow:hidden}}
 article img{{width:{SIZE}rem;object-fit:contain;align-self:flex-start}}h2{{margin:0;font-size:1.25em}}
 .days{{width:5rem;flex:none;text-align:center;padding:1rem .3rem;border-right:2px dashed var(--line);color:var(--blue)}}
 .days b{{display:block;font-size:2rem}}.body{{flex:1;padding:1rem;min-width:9rem}}a{{color:var(--blue)}}"""
 
 def fields(i):
-    return f"""<label>Filmtitel<input name=title value="{escape(i.get('title', ''))}"></label>
+    cats = "".join(f"<option{' selected' if c == i.get('cat') else ''}>{c}</option>" for c in CATS)
+    return f"""<label>Kategorie<select name=cat>{cats}</select></label>
+<label><input type=checkbox name=nocheck value=1 {'checked' if i.get('nocheck') else ''}> Termin nicht auf Verschiebung prüfen</label><br>
+<label><input type=checkbox name=keep value=1 {'checked' if i.get('keep') else ''}> Nie automatisch löschen</label><br>
+<label>Titel<input name=title value="{escape(i.get('title', ''))}"></label>
 <label>Bemerkung (wird mitgesendet)<input name=note maxlength=500 value="{escape(i.get('note', ''))}"></label>
 <label>Erscheinungsdatum<input type=date name=date value="{i.get('date', '')}"></label>
 <label>Tage vorher erinnern<input type=number name=before min=0 max=365 value="{i.get('before', 0)}" required></label>
@@ -203,41 +262,42 @@ async def index(_):
     for i in sorted(items, key=lambda x: x["date"] or "9999"):
         n = (date.fromisoformat(i["date"]) - date.today()).days if i["date"] else None
         big = "<b>?</b>Datum fehlt" if n is None else f"<b>{n}</b>Tage" if n >= 0 else "<b>✓</b>erschienen"
-        link = f'<a href="{escape(i["url"])}" target=_blank rel=noreferrer>Amazon öffnen</a>' if i["url"] else ""
-        cards += f"""<article><div class=days>{big}</div>{picture(i)}<div class=body><h2 style="color:{i.get('color') or opt.get('title_color', '#17213a') if i.get('color') or opt.get('title_color') else 'inherit'}">{escape(i['title'])}</h2>
+        link = f'<a href="{escape(i["url"])}" target=_blank rel=noreferrer>Link öffnen</a>' if i["url"] else ""
+        cards += f"""<article><div class=days>{big}</div>{picture(i)}<div class=body><h2 style="color:{i.get('color') or opt.get('title_color', '#17213a') if i.get('color') or opt.get('title_color') else 'inherit'}">{escape(i['title'])}</h2><small>{escape(i.get('cat', CATS[0]))}</small><br>
 {'Erinnerung gesendet' if i['sent'] else escape(i['date'] or 'Bitte Datum eintragen')} {link}
 <details{'' if i['date'] else ' open'}><summary>Bearbeiten</summary><form method=post action=edit enctype=multipart/form-data>
 <input type=hidden name=id value={i['id']}>{fields(i)}<button>Speichern</button><button name=delete value=1>Löschen</button></form></details></div></article>"""
     return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Release-Wecker</title><style>{CSS}</style>
 <h1>Release-Wecker</h1><p role=status>{escape(status)}</p>
-<form method=post action=add enctype=multipart/form-data><label>Amazon-Link<input type=url name=url required></label>
-<p>Titel, Datum und Bild dürfen leer bleiben, dann wird bei Amazon nachgesehen.</p>{fields({})}<button>Film hinzufügen</button></form>
-<main>{cards or '<p>Noch keine Filme. Füge oben den ersten Link ein.</p>'}</main>
+<form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
+<p>Bei Amazon-Links dürfen Titel, Datum und Bild leer bleiben. Sonst bitte Titel eintragen.</p>{fields({})}<button>Hinzufügen</button></form>
+<main>{cards or '<p>Noch nichts vorgemerkt. Trage oben den ersten Release ein.</p>'}</main>
 <form method=post action=test><button>Test senden</button></form></html>""")
 
 def values(f):
     day = f.get("date", "")
     if day:
         date.fromisoformat(day)
-    return {"note": f.get("note", "").strip()[:500], "title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
+    return {"cat": f.get("cat") if f.get("cat") in CATS else CATS[-1], "nocheck": bool(f.get("nocheck")), "keep": bool(f.get("keep")), "note": f.get("note", "").strip()[:500], "title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
 
 async def add(req):
     global status
     f = await req.post()
-    url, v = f["url"].strip(), values(f)
-    if not allowed(url):
-        status = "Bitte einen https-Link von Amazon einfügen."
+    url, v = f.get("url", "").strip(), values(f)
+    if url and urlparse(url).scheme != "https":
+        status = "Bitte einen https-Link einfügen oder das Feld leer lassen."
+    elif not v["title"] and not allowed(url):
+        status = "Ohne Amazon-Link bitte einen Titel eintragen."
     else:
-        image = upload(f)
-        if not (v["title"] and v["date"] and image):
+        image, day = upload(f), ""
+        if allowed(url):
             title, day, found = await lookup(url)
             v["title"], v["date"], image = v["title"] or title, v["date"] or day, image or found
-        v["image"] = image
-        items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, **v})
+        items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, "image": image, "seen": day, "checked": datetime.now().isoformat(), **v})
         save()
         await publish()
-        status = "Film hinzugefügt. Bitte Titel und Datum prüfen."
+        status = "Hinzugefügt. Bitte Titel und Datum prüfen."
     raise web.HTTPSeeOther("./")
 
 async def edit(req):
@@ -246,11 +306,11 @@ async def edit(req):
     for i in list(items):
         if i["id"] == f["id"]:
             if f.get("delete"):
-                items.remove(i)
+                remove(i)
             else:
                 v = values(f)
                 if any(v[k] != i[k] for k in ("date", "before")):
-                    i["sent"], i["done"] = False, []
+                    i["sent"], i["done"], i["released"] = False, [], False
                 i.update(v)
                 i["image"] = upload(f) or i.get("image", "")
             save()
@@ -261,7 +321,7 @@ async def edit(req):
 async def test(_):
     global status
     try:
-        film = next((i for i in items if i["date"]), {"title": "Testfilm", "date": date.today().isoformat(), "url": ""})
+        film = next((i for i in items if i["date"]), {"title": "Test-Release", "date": date.today().isoformat(), "url": ""})
         done = []
         await deliver(film, done)
         status = "Test gesendet an: " + (", ".join(c for c in done if c != "event") or "keinen Kanal (bitte konfigurieren)")

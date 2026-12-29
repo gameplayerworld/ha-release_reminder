@@ -9,13 +9,14 @@ def fill(tpl, values):
 
 def texts(item, opt):
     d = date.fromisoformat(item["date"])
-    v = {"film": item["title"], "datum": d.strftime("%d.%m.%Y"), "tage": str(max(0, (d - date.today()).days)), "notiz": item.get("note", "")}
+    v = {"film": item["title"], "titel": item["title"], "kategorie": item.get("cat", ""), "datum": d.strftime("%d.%m.%Y"), "tage": str(max(0, (d - date.today()).days)), "notiz": item.get("note", "")}
     title = fill(opt.get("push_title") or "Release-Wecker", v)[:250]
-    tpl = (opt.get("push_text") or "{film} erscheint am {datum}. {notiz}").replace("\\n", "\n")
+    tpl = (opt.get("push_text") or "{titel} erscheint am {datum}. {notiz}").replace("\\n", "\n")
     plain = fill(tpl, v).strip()[:1000]
     color = item.get("color") or opt.get("push_color", "#d00000")
     hv = {k: escape(x) for k, x in v.items()}
-    hv["film"] = f'<b><font color="{color}">{hv["film"]}</font></b>'
+    for key in ("film", "titel"):
+        hv[key] = f'<b><font color="{color}">{hv[key]}</font></b>'
     rich = fill(escape(tpl), hv).strip()
     if len(rich) > 1024:
         rich = escape(plain[:800])
@@ -52,7 +53,7 @@ async def send(channel, s, item, opt, image, ha):
         data = {"token": opt["pushover_token"], "user": opt["pushover_user"], "title": title, "message": rich,
                 "html": "1", "priority": str(opt.get("pushover_priority", 0)), "sound": opt.get("pushover_sound", "")}
         if link and len(link) <= 512:
-            data.update(url=link, url_title="Bei Amazon ansehen")
+            data.update(url=link, url_title="Link öffnen")
         for k, val in data.items():
             if val:
                 form.add_field(k, val)
@@ -88,7 +89,7 @@ async def send(channel, s, item, opt, image, ha):
         msg = {"title": title, "message": plain}
         data = {}
         if link:
-            data.update(url=link, url_title="Bei Amazon ansehen")
+            data.update(url=link, url_title="Link öffnen")
         if web_image:
             data["image"] = web_image
         if data:
