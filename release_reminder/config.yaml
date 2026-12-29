@@ -1,5 +1,5 @@
 name: "Release-Wecker"
-version: "1.3.0"
+version: "1.4.0"
 slug: release_reminder
 description: "Erinnert an Film-Erscheinungstermine (Kino, Serien, Streaming, Spiele, Blu-ray)"
 arch: [aarch64, amd64]
@@ -26,6 +26,8 @@ options:
   image_size: mittel
   font_size: 16
 schema:
+  tmdb_key: password?
+  rawg_key: password?
   check_dates: bool
   check_hours: int(6,168)
   auto_delete: bool

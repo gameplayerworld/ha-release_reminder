@@ -5,6 +5,7 @@ from urllib.parse import unquote, urljoin, urlparse
 import aiohttp
 from aiohttp import web
 import notify
+import search
 
 DB = "/data/items.json"
 HOSTS = re.compile(r"(^|\.)(amazon\.(de|com|co\.uk|fr|it|es|nl)|amzn\.(eu|to))$")
@@ -85,8 +86,8 @@ async def picture_data(item):
         if src.startswith("img/"):
             with open(f"{IMG}/{os.path.basename(src)}", "rb") as f:
                 data = f.read()
-        elif src.startswith("https://m.media-amazon.com/"):
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+        elif src.startswith(("https://m.media-amazon.com/",) + search.IMAGE_HOSTS):
+            async with search.session() as s:
                 async with s.get(src) as r:
                     r.raise_for_status()
                     data = await r.read()
@@ -160,7 +161,12 @@ def remove(item):
 
 async def check_date(item):
     item["checked"] = datetime.now().isoformat()
-    day = (await lookup(item["url"]))[1]
+    if item.get("source"):
+        kind, ident = item["source"].split(":")
+        async with search.session() as s:
+            day = await search.details(s, kind, ident, item.get("cat"), opt)
+    else:
+        day = (await lookup(item["url"]))[1]
     old, seen = item["date"], item.get("seen") or item["date"]
     if day and day != seen:
         item["seen"] = day
@@ -184,7 +190,7 @@ async def scheduler():
                     continue
                 # höchstens ein Abruf pro Minute, damit Amazon nicht blockiert
                 last = item.get("checked")
-                if (not checked and opt.get("check_dates", True) and not item.get("nocheck") and allowed(item["url"])
+                if (not checked and opt.get("check_dates", True) and not item.get("nocheck") and (item.get("source") or allowed(item["url"]))
                         and (age is None or age < 0)
                         and (not last or now - datetime.fromisoformat(last) >= timedelta(hours=int(opt.get("check_hours", 24))))):
                     checked = True
@@ -270,7 +276,9 @@ async def index(_):
     return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Release-Wecker</title><style>{CSS}</style>
 <h1>Release-Wecker</h1><p role=status>{escape(status)}</p>
-<form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
+<h3>Titel suchen</h3><form method=post action=search><input name=q aria-label=Titel placeholder="Titel eingeben" required>
+{"".join(f'<button name=cat value="{c}" style="margin-bottom:.4rem">{c}</button>' for c in CATS)}</form>
+<h3>Selbst eintragen</h3><form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
 <p>Bei Amazon-Links dürfen Titel, Datum und Bild leer bleiben. Sonst bitte Titel eintragen.</p>{fields({})}<button>Hinzufügen</button></form>
 <main>{cards or '<p>Noch nichts vorgemerkt. Trage oben den ersten Release ein.</p>'}</main>
 <form method=post action=test><button>Test senden</button></form></html>""")
@@ -280,6 +288,46 @@ def values(f):
     if day:
         date.fromisoformat(day)
     return {"cat": f.get("cat") if f.get("cat") in CATS else CATS[-1], "nocheck": bool(f.get("nocheck")), "keep": bool(f.get("keep")), "note": f.get("note", "").strip()[:500], "title": f.get("title", "").strip(), "date": day, "color": f.get("color", "") if f.get("own") and re.fullmatch(r"#[0-9a-fA-F]{6}", f.get("color", "")) else "", "before": max(0, min(365, int(f["before"])))}
+
+async def find(req):
+    f = await req.post()
+    q, cat = f.get("q", "").strip(), f.get("cat", CATS[-1])
+    note, found = "", []
+    try:
+        found = await search.search(q, cat, opt)
+    except Exception as e:
+        # keine Adresse mit Schlüssel anzeigen
+        note = str(e) if isinstance(e, RuntimeError) else "Suche fehlgeschlagen: " + type(e).__name__
+    if (cat in search.TYPES or cat == "Serie") and not opt.get("tmdb_key") or cat == "Videospiel" and not opt.get("rawg_key"):
+        note += " Ohne API-Schlüssel wird nur Wikidata durchsucht."
+    cards = ""
+    for h in found:
+        hidden = "".join(f'<input type=hidden name={k} value="{escape(str(v))}">' for k, v in {**h, "cat": cat}.items() if k not in ("date", "info"))
+        cards += f"""<article>{picture(h)}<div class=body><h2>{escape(h['title'])}</h2><small>{escape(h['info'])}</small>
+<form method=post action=pick>{hidden}<label>Termin<input type=date name=date value="{h['date']}"></label><button>Hinzufügen</button></form>
+<a href="{escape(h['url'])}" target=_blank rel=noreferrer>Quelle ansehen</a></div></article>"""
+    return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><style>{CSS}</style><p><a href="./">← Zurück</a></p>
+<h1>Vorschläge</h1><p>{escape(note)}</p><main>{cards or 'Nichts gefunden.'}</main>
+<p><small>Daten: TMDB, RAWG.io, Wikidata. This product uses the TMDB API but is not endorsed or certified by TMDB.</small></p></html>""")
+
+async def pick(req):
+    global status
+    f = await req.post()
+    day, image, source = f.get("date", ""), f.get("image", ""), f.get("source", "")
+    if day:
+        date.fromisoformat(day)
+    if not re.fullmatch(r"(movie|tv|game|wiki):Q?\d+", source):
+        raise web.HTTPBadRequest()
+    url = f.get("url", "")
+    items.append({"id": uuid.uuid4().hex, "title": f["title"][:200], "date": day, "seen": day, "source": source,
+                  "url": url if url.startswith("https://") else "", "cat": f["cat"] if f["cat"] in CATS else CATS[-1],
+                  "image": image if image.startswith(search.IMAGE_HOSTS) else "", "note": "", "color": "",
+                  "before": 0, "sent": False, "checked": datetime.now().isoformat()})
+    save()
+    await publish()
+    status = "Hinzugefügt." if day else "Hinzugefügt. Bitte noch einen Termin eintragen."
+    raise web.HTTPSeeOther("./")
 
 async def add(req):
     global status
@@ -339,6 +387,6 @@ async def start(app):
     app["task"] = asyncio.create_task(scheduler())
 
 app = web.Application(middlewares=[ingress_only], client_max_size=10 * 1024**2)
-app.add_routes([web.get("/", index), web.post("/add", add), web.post("/edit", edit), web.post("/test", test), web.get("/img/{name}", img)])
+app.add_routes([web.get("/", index), web.post("/add", add), web.post("/search", find), web.post("/pick", pick), web.post("/edit", edit), web.post("/test", test), web.get("/img/{name}", img)])
 app.on_startup.append(start)
 web.run_app(app, port=8099)
