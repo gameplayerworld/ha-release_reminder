@@ -60,3 +60,12 @@ content: |
 - Bei Erinnerung, am Release-Tag und bei Verschiebung kann je eine Entität eingeschaltet werden (`light`, `switch`, `input_boolean`, `scene`, `script`). Farbe nur bei farbfähigen Lampen.
 - Die Terminprüfung funktioniert nur mit Amazon-Links und nur, wenn Amazon den Abruf zulässt. Bei Änderung: Nachricht und Ereignis `release_moved`.
 - Einträge werden standardmäßig ab 10 Tagen nach Release gelöscht.
+
+## Titelsuche
+Titel eingeben, Kategorie antippen, Vorschlag bestätigen.
+
+- Filme und Serien: kostenloser Schlüssel von themoviedb.org (`tmdb_key`, der kurze API Key).
+- Videospiele: kostenloser Schlüssel von rawg.io/apidocs (`rawg_key`).
+- Brettspiele und Sonstiges: Wikidata, ohne Schlüssel, oft ohne Bild oder Termin.
+
+Daten: TMDB, RAWG.io, Wikidata. This product uses the TMDB API but is not endorsed or certified by TMDB.
