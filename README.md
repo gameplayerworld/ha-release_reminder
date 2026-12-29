@@ -1,6 +1,6 @@
 # Release-Wecker für Home Assistant
 > **Hinweis:** Dieses Programm ist KI-generiert (mit Claude von Anthropic). Vor dem Einsatz bitte selbst prüfen; Nutzung auf eigene Verantwortung.
-Amazon-Link einfügen, Erscheinungsdatum prüfen, per Pushover erinnert werden.
+Erinnert an Releases aller Art: Kinostarts, Serien, Streaming, Videospiele, Brettspiele, Blu-rays.
 
 ## Installation
 1. Pushover-Integration in Home Assistant einrichten und den Namen merken (z. B. `notify.pushover`).
@@ -13,7 +13,7 @@ Amazon-Link einfügen, Erscheinungsdatum prüfen, per Pushover erinnert werden.
 Zum Erinnerungszeitpunkt wird das Ereignis `release_reminder` ausgelöst:
 
 ```yaml
-alias: Film erschienen
+alias: Release erschienen
 triggers:
   - trigger: event
     event_type: release_reminder
@@ -37,7 +37,7 @@ Jeder ausgefüllte Kanal in der Konfiguration ist aktiv.
 | Pushbullet | `pushbullet_token` | nur Amazon-Bild |
 | Home Assistant | `notify_service` | je nach Dienst |
 
-Platzhalter für `push_title` und `push_text`: `{film}` `{datum}` `{tage}` `{notiz}`. Zeilenumbruch: `\n`.
+Platzhalter für `push_title` und `push_text`: `{titel}` `{datum}` `{kategorie}` `{tage}` `{notiz}`. Zeilenumbruch: `\n`.
 
 ## Dashboard
 Entitäten: `sensor.release_wecker_naechster`, `..._bald`, `..._zukunft`, `..._erschienen` und `binary_sensor.release_wecker_heute`.
@@ -48,10 +48,15 @@ Markdown-Karte:
 ```yaml
 type: markdown
 content: |
-  ## Bald im Regal
-  {% for f in state_attr('sensor.release_wecker_bald', 'filme') or [] %}
+  ## Bald verfügbar
+  {% for f in state_attr('sensor.release_wecker_bald', 'eintraege') or [] %}
   - **{{ f.titel }}** in {{ f.tage }} Tagen {{ f.notiz }}
   {% else %}
   Nichts in Sicht.
   {% endfor %}
 ```
+
+## Aktionen, Prüfung, Löschen
+- Bei Erinnerung, am Release-Tag und bei Verschiebung kann je eine Entität eingeschaltet werden (`light`, `switch`, `input_boolean`, `scene`, `script`). Farbe nur bei farbfähigen Lampen.
+- Die Terminprüfung funktioniert nur mit Amazon-Links und nur, wenn Amazon den Abruf zulässt. Bei Änderung: Nachricht und Ereignis `release_moved`.
+- Einträge werden standardmäßig ab 10 Tagen nach Release gelöscht.
