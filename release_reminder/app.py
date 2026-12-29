@@ -304,7 +304,7 @@ async def find(req):
     for h in found:
         hidden = "".join(f'<input type=hidden name={k} value="{escape(str(v))}">' for k, v in {**h, "cat": cat}.items() if k not in ("date", "info"))
         cards += f"""<article>{picture(h)}<div class=body><h2>{escape(h['title'])}</h2><small>{escape(h['info'])}</small>
-<form method=post action=pick>{hidden}<label>Termin<input type=date name=date value="{h['date']}"></label><button>Hinzufügen</button></form>
+<form method=post action=pick>{hidden}<label>Termin<input type=date name=date value="{h['date']}"></label><button>Übernehmen und bearbeiten</button></form>
 <a href="{escape(h['url'])}" target=_blank rel=noreferrer>Quelle ansehen</a></div></article>"""
     return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><style>{CSS}</style><p><a href="./">← Zurück</a></p>
@@ -312,22 +312,21 @@ async def find(req):
 <p><small>Daten: TMDB, RAWG.io, Wikidata. This product uses the TMDB API but is not endorsed or certified by TMDB.</small></p></html>""")
 
 async def pick(req):
-    global status
+    """Füllt nur das Formular aus, gespeichert wird erst in add()."""
     f = await req.post()
-    day, image, source = f.get("date", ""), f.get("image", ""), f.get("source", "")
+    day = f.get("date", "")
     if day:
         date.fromisoformat(day)
-    if not re.fullmatch(r"(movie|tv|game|wiki):Q?\d+", source):
-        raise web.HTTPBadRequest()
-    url = f.get("url", "")
-    items.append({"id": uuid.uuid4().hex, "title": f["title"][:200], "date": day, "seen": day, "source": source,
-                  "url": url if url.startswith("https://") else "", "cat": f["cat"] if f["cat"] in CATS else CATS[-1],
-                  "image": image if image.startswith(search.IMAGE_HOSTS) else "", "note": "", "color": "",
-                  "before": 0, "sent": False, "checked": datetime.now().isoformat()})
-    save()
-    await publish()
-    status = "Hinzugefügt." if day else "Hinzugefügt. Bitte noch einen Termin eintragen."
-    raise web.HTTPSeeOther("./")
+    i = {"title": f.get("title", "")[:200], "date": day, "cat": f.get("cat", ""), "image": f.get("image", "")}
+    if not i["image"].startswith(search.IMAGE_HOSTS):
+        i["image"] = ""
+    hidden = "".join(f'<input type=hidden name={k} value="{escape(v)}">' for k, v in
+                     (("source", f.get("source", "")), ("image_url", i["image"]), ("seen", day)))
+    preview = f'<img src="{escape(i["image"])}" alt="" style="max-width:10rem" referrerpolicy=no-referrer>' if i["image"] else ""
+    return web.Response(content_type="text/html", text=f"""<!doctype html><html lang=de><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><style>{CSS}</style><p><a href="./">← Abbrechen</a></p>
+<h1>Prüfen und hinzufügen</h1>{preview}<form method=post action=add enctype=multipart/form-data>{hidden}
+<label>Link<input type=url name=url value="{escape(f.get('url', ''))}"></label>{fields(i)}<button>Hinzufügen</button></form></html>""")
 
 async def add(req):
     global status
@@ -338,11 +337,17 @@ async def add(req):
     elif not v["title"] and not allowed(url):
         status = "Ohne Amazon-Link bitte einen Titel eintragen."
     else:
-        image, day = upload(f), ""
+        source, image, day = f.get("source", ""), upload(f), ""
+        if not re.fullmatch(r"(movie|tv|game|wiki):Q?\d+", source):
+            source = ""
+        suggested = f.get("image_url", "")
+        if not image and suggested.startswith(search.IMAGE_HOSTS):
+            image = suggested
         if allowed(url):
             title, day, found = await lookup(url)
             v["title"], v["date"], image = v["title"] or title, v["date"] or day, image or found
-        items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, "image": image, "seen": day, "checked": datetime.now().isoformat(), **v})
+        items.append({"id": uuid.uuid4().hex, "url": url, "sent": False, "image": image, "seen": f.get("seen", "") if source else day,
+                      "source": source, "checked": datetime.now().isoformat(), **v})
         save()
         await publish()
         status = "Hinzugefügt. Bitte Titel und Datum prüfen."

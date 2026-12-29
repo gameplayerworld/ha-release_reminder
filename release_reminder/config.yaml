@@ -1,5 +1,5 @@
 name: "Release-Wecker"
-version: "1.4.0"
+version: "1.4.1"
 slug: release_reminder
 description: "Erinnert an Film-Erscheinungstermine (Kino, Serien, Streaming, Spiele, Blu-ray)"
 arch: [aarch64, amd64]
