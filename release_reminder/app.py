@@ -1,4 +1,5 @@
-import asyncio, json, os, re, uuid
+import asyncio, io, json, os, re, uuid
+from PIL import Image
 from datetime import date, datetime, timedelta
 from html import escape, unescape
 from urllib.parse import unquote, urljoin, urlparse
@@ -102,7 +103,17 @@ async def picture_data(item):
         print("Bild nicht ladbar:", e)
         return None
     kind = "png" if data.startswith(b"\x89PNG") else "gif" if data.startswith(b"GIF8") else "webp" if data.startswith(b"RIFF") else "jpeg"
-    return data, "image/" + kind
+    if len(data) <= 2_500_000 and kind in ("jpeg", "png"):
+        return data, "image/" + kind
+    try:
+        picture = Image.open(io.BytesIO(data)).convert("RGB")
+        picture.thumbnail((1280, 1280))
+        out = io.BytesIO()
+        picture.save(out, "JPEG", quality=85)
+        return out.getvalue(), "image/jpeg"
+    except Exception as e:
+        print("Bild nicht umwandelbar:", e)
+        return None
 
 CATS = ["Film / Blu-ray", "Kinostart", "Serie", "Streaming", "Videospiel", "Brettspiel", "Sonstiges"]
 
@@ -395,10 +406,20 @@ async def edit(req):
 async def test(_):
     global status
     try:
-        film = next((i for i in items if i["date"]), {"title": "Test-Release", "date": date.today().isoformat(), "url": ""})
+        film = next((i for i in sorted(items, key=lambda x: not x.get("image")) if i["date"]), {"title": "Test-Release", "date": date.today().isoformat(), "url": ""})
         done = []
         await deliver(film, done)
         status = "Test gesendet an: " + (", ".join(c for c in done if c != "event") or "keinen Kanal (bitte konfigurieren)")
+        if not opt.get("send_image", True):
+            status += ". Ohne Bild: send_image ist ausgeschaltet."
+        elif not film.get("image"):
+            status += f". Ohne Bild: '{film['title']}' hat keines."
+        elif not await picture_data(film):
+            status += ". Ohne Bild: Es konnte nicht geladen werden (siehe Protokoll)."
+        else:
+            status += f". Bild von '{film['title']}' ist bereit."
+            if "homeassistant" in done:
+                status += " Über notify_service wird aber kein Anhang gesendet."
     except Exception as e:
         status = f"Test fehlgeschlagen: {e}. Prüfe die App-Konfiguration."
     raise web.HTTPSeeOther("./")
