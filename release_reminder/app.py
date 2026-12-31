@@ -232,15 +232,25 @@ async def scheduler():
 
 SIZE = {"klein": 4, "mittel": 7, "gross": 10}.get(opt.get("image_size"), 7)
 GRID = "display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:1rem" if opt.get("layout") == "kacheln" else ""
-CSS = f""":root{{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#17213a;--blue:{opt.get('accent_color', '#1859c9')};--line:#c8d0de}}
-@media(prefers-color-scheme:dark){{:root{{--bg:#10172a;--card:#1a2440;--ink:#e8edf8;--line:#35436a}}}}
-body{{font:{opt.get('font_size', 16)}px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:{'70rem' if GRID else '40rem'};margin:auto;padding:1rem}}
-input,select,button{{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box}}
-select,input:not([type=checkbox]){{width:100%;margin:.2rem 0 .6rem}}input[type=color]{{height:2.6rem}}button{{background:var(--blue);color:#fff;border:0;margin-right:.4rem}}
-main{{{GRID}}}article{{display:flex;flex-wrap:wrap;background:var(--card);border-radius:10px;margin:1rem 0;overflow:hidden}}
-article img{{width:{SIZE}rem;object-fit:contain;align-self:flex-start}}h2{{margin:0;font-size:1.25em}}
-.days{{width:5rem;flex:none;text-align:center;padding:1rem .3rem;border-right:2px dashed var(--line);color:var(--blue)}}
-.days b{{display:block;font-size:2rem}}.body{{flex:1;padding:1rem;min-width:9rem}}a{{color:var(--blue)}}"""
+CSS = """:root{color-scheme:light dark;--bg:#f4f5f9;--card:#fff;--ink:#161a2b;--mute:#667085;--line:#e3e6ee;--field:#f7f8fb;--acc:ACC}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1017;--card:#181b25;--ink:#eef0f6;--mute:#9aa2b6;--line:#2a2f3f;--field:#11141d}}
+*{box-sizing:border-box}body{font:FONTpx/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);max-width:WIDTH;margin:auto;padding:1.25rem}
+h1{font-size:1.9em;letter-spacing:-.03em;margin:.5rem 0 1rem}h2{margin:0 0 .2rem;font-size:1.15em;line-height:1.3}h3{margin:1.5rem 0 .5rem;font-size:1.05em}
+a{color:var(--acc);text-decoration:none;font-weight:600}small{color:var(--mute)}p[role=status]:not(:empty){background:var(--card);border-left:4px solid var(--acc);border-radius:10px;padding:.7rem 1rem}
+body>form,body>details{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:1rem;margin:.75rem 0;box-shadow:0 6px 24px #0000000d}
+label{display:block;color:var(--mute);font-size:.9em}summary{cursor:pointer;font-weight:600;padding:.3rem 0}
+input,select,button{font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:12px;padding:.6rem .8rem}
+input:not([type=checkbox]),select{width:100%;margin:.25rem 0 .8rem}input[type=color]{height:2.8rem;padding:.3rem}input[type=checkbox]{accent-color:var(--acc)}
+button{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;border-radius:999px;padding:.55rem 1.1rem;margin:.2rem .3rem .2rem 0;cursor:pointer}
+button[name=cat]{background:transparent;color:var(--ink);border-color:var(--line)}button[name=cat]:hover{border-color:var(--acc);color:var(--acc)}
+button[name=delete],button[name=clear]{background:transparent;color:#d92d20;border-color:currentColor}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{MAINGRID}article{display:flex;flex-wrap:wrap;align-content:flex-start;background:var(--card);border:1px solid var(--line);border-radius:18px;margin:.75rem 0;overflow:hidden;box-shadow:0 6px 24px #00000012}
+.days{width:100%;display:flex;align-items:baseline;gap:.4rem;padding:.6rem 1rem;color:var(--acc);border-bottom:1px solid var(--line);font-weight:600}.days b{font-size:1.7em;line-height:1}
+article img{width:SIZErem;margin:1rem 0 1rem 1rem;border-radius:10px;align-self:flex-start;object-fit:contain}.body{flex:1;min-width:10rem;padding:1rem}details form{margin-top:.6rem}"""
+for key, value in (("ACC", opt.get("accent_color", "#1859c9")), ("FONT", str(opt.get("font_size", 16))),
+                   ("WIDTH", "72rem" if GRID else "42rem"), ("MAINGRID", GRID), ("SIZE", str(SIZE))):
+    CSS = CSS.replace(key, value)
 
 def fields(i):
     cats = "".join(f"<option{' selected' if c == i.get('cat') else ''}>{c}</option>" for c in CATS)
@@ -294,8 +304,8 @@ async def index(_):
 <h1>Release-Wecker</h1><p role=status>{escape(status)}</p>
 <h3>Titel suchen</h3><form method=post action=search><input name=q aria-label=Titel placeholder="Titel eingeben" required>
 {"".join(f'<button name=cat value="{c}" style="margin-bottom:.4rem">{c}</button>' for c in CATS)}</form>
-<h3>Selbst eintragen</h3><form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
-<p>Bei Amazon-Links dürfen Titel, Datum und Bild leer bleiben. Sonst bitte Titel eintragen.</p>{fields({})}<button>Hinzufügen</button></form>
+<details><summary>Selbst eintragen oder Link einfügen</summary><form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
+<p>Bei Amazon-Links dürfen Titel, Datum und Bild leer bleiben. Sonst bitte Titel eintragen.</p>{fields({})}<button>Hinzufügen</button></form></details>
 <main>{cards or '<p>Noch nichts vorgemerkt. Trage oben den ersten Release ein.</p>'}</main>
 <details><summary>API-Schlüssel</summary><form method=post action=keys>
 {"".join(f'<label>{n} ({"hinterlegt" if opt.get(k) else "fehlt"})<input type=password name={k} autocomplete=off placeholder="leer lassen = unverändert"></label>' for k, n in NAMES.items())}
