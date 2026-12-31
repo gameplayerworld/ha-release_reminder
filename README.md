@@ -69,3 +69,5 @@ Titel eingeben, Kategorie antippen, Vorschlag übernehmen, bearbeiten, hinzufüg
 - Brettspiele und Sonstiges: Wikidata, ohne Schlüssel, oft ohne Bild oder Termin.
 
 Daten: TMDB, RAWG.io, Wikidata. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Die Schlüssel lassen sich auch in der Oberfläche unter „API-Schlüssel“ eintragen. Sie haben Vorrang vor der Konfiguration.

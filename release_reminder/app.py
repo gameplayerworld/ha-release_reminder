@@ -23,6 +23,11 @@ items = load(DB, [])
 opt = load("/data/options.json", {})
 service = opt.get("notify_service", "").strip()
 IMG = "/data/img"
+KEYS = "/data/keys.json"
+NAMES = {"tmdb_key": "TMDB API-Schlüssel", "rawg_key": "RAWG API-Schlüssel"}
+config_keys = {k: opt.get(k, "") for k in NAMES}
+ui_keys = load(KEYS, {})
+opt.update(ui_keys)
 status = ""
 
 def save():
@@ -281,6 +286,9 @@ async def index(_):
 <h3>Selbst eintragen</h3><form method=post action=add enctype=multipart/form-data><label>Link (optional)<input type=url name=url placeholder="https://"></label>
 <p>Bei Amazon-Links dürfen Titel, Datum und Bild leer bleiben. Sonst bitte Titel eintragen.</p>{fields({})}<button>Hinzufügen</button></form>
 <main>{cards or '<p>Noch nichts vorgemerkt. Trage oben den ersten Release ein.</p>'}</main>
+<details><summary>API-Schlüssel</summary><form method=post action=keys>
+{"".join(f'<label>{n} ({"hinterlegt" if opt.get(k) else "fehlt"})<input type=password name={k} autocomplete=off placeholder="leer lassen = unverändert"></label>' for k, n in NAMES.items())}
+<button>Schlüssel speichern</button><button name=clear value=1>Hier gespeicherte löschen</button></form></details>
 <form method=post action=test><button>Test senden</button></form></html>""")
 
 def values(f):
@@ -327,6 +335,19 @@ async def pick(req):
 <meta name=viewport content="width=device-width,initial-scale=1"><style>{CSS}</style><p><a href="./">← Abbrechen</a></p>
 <h1>Prüfen und hinzufügen</h1>{preview}<form method=post action=add enctype=multipart/form-data>{hidden}
 <label>Link<input type=url name=url value="{escape(f.get('url', ''))}"></label>{fields(i)}<button>Hinzufügen</button></form></html>""")
+
+async def keys(req):
+    global status
+    f = await req.post()
+    if f.get("clear"):
+        ui_keys.clear()
+    else:
+        ui_keys.update({k: f[k].strip() for k in NAMES if f.get(k, "").strip()})
+    with open(os.open(KEYS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
+        json.dump(ui_keys, out)
+    opt.update({**config_keys, **ui_keys})
+    status = "Schlüssel aktualisiert."
+    raise web.HTTPSeeOther("./")
 
 async def add(req):
     global status
@@ -392,6 +413,6 @@ async def start(app):
     app["task"] = asyncio.create_task(scheduler())
 
 app = web.Application(middlewares=[ingress_only], client_max_size=10 * 1024**2)
-app.add_routes([web.get("/", index), web.post("/add", add), web.post("/search", find), web.post("/pick", pick), web.post("/edit", edit), web.post("/test", test), web.get("/img/{name}", img)])
+app.add_routes([web.get("/", index), web.post("/add", add), web.post("/keys", keys), web.post("/search", find), web.post("/pick", pick), web.post("/edit", edit), web.post("/test", test), web.get("/img/{name}", img)])
 app.on_startup.append(start)
 web.run_app(app, port=8099)
